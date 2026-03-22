@@ -12,6 +12,8 @@ import {
   Background,
   useNodesState,
   useEdgesState,
+  getNodesBounds,
+  getViewportForBounds,
   Handle,
   Position,
   Node,
@@ -256,6 +258,8 @@ function FunctionPanorama({
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
   const [collapsedNodeKeys, setCollapsedNodeKeys] = useState<Set<string>>(new Set());
+  const [exportingPanorama, setExportingPanorama] = useState(false);
+  const reactFlowWrapperRef = useRef<HTMLDivElement | null>(null);
   const expandableNodeKeys = useMemo(() => {
     const all = new Set<string>();
     if (!analysis) return all;
@@ -292,6 +296,63 @@ function FunctionPanorama({
     () => setCollapsedNodeKeys(new Set(expandableNodeKeys)),
     [expandableNodeKeys]
   );
+  const onExportPanorama = useCallback(async () => {
+    if (!analysis || exportingPanorama) return;
+    const wrapper = reactFlowWrapperRef.current;
+    if (!wrapper) return;
+
+    if (!nodes.length) {
+      window.alert('当前没有可导出的全景图节点。');
+      return;
+    }
+
+    setExportingPanorama(true);
+    const viewportEl = wrapper.querySelector('.react-flow__viewport') as HTMLElement | null;
+    if (!viewportEl) {
+      setExportingPanorama(false);
+      window.alert('未找到可导出的全景图画布。');
+      return;
+    }
+
+    try {
+      const { toPng } = await import('html-to-image');
+      const bounds = getNodesBounds(nodes);
+      const paddingPx = 120;
+      const rawWidth = Math.max(1, Math.ceil(bounds.width + paddingPx * 2));
+      const rawHeight = Math.max(1, Math.ceil(bounds.height + paddingPx * 2));
+      const MAX_EXPORT_SIZE = 8000;
+      const scale = Math.min(1, MAX_EXPORT_SIZE / rawWidth, MAX_EXPORT_SIZE / rawHeight);
+      const imageWidth = Math.max(1200, Math.floor(rawWidth * scale));
+      const imageHeight = Math.max(800, Math.floor(rawHeight * scale));
+      const viewport = getViewportForBounds(bounds, imageWidth, imageHeight, 0.1, 2, 0.12);
+
+      const dataUrl = await toPng(viewportEl, {
+        backgroundColor: '#f8fafc',
+        cacheBust: true,
+        pixelRatio: Math.max(1, 2 * scale),
+        width: imageWidth,
+        height: imageHeight,
+        style: {
+          width: `${imageWidth}px`,
+          height: `${imageHeight}px`,
+          transform: `translate(${viewport.x}px, ${viewport.y}px) scale(${viewport.zoom})`,
+        },
+      });
+
+      const prefix = analysis.entryFunction?.name || 'panorama';
+      const now = new Date();
+      const stamp = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}-${String(now.getHours()).padStart(2, '0')}${String(now.getMinutes()).padStart(2, '0')}${String(now.getSeconds()).padStart(2, '0')}`;
+      const link = document.createElement('a');
+      link.download = `${prefix}-panorama-${stamp}.png`;
+      link.href = dataUrl;
+      link.click();
+    } catch (err: any) {
+      console.error('导出全景图失败:', err);
+      window.alert(`导出失败: ${err?.message || '未知错误'}`);
+    } finally {
+      setExportingPanorama(false);
+    }
+  }, [analysis, exportingPanorama, nodes]);
 
   useEffect(() => {
     if (!analysis) return;
@@ -442,6 +503,14 @@ function FunctionPanorama({
       <div className="absolute top-3 right-3 z-20 flex items-center gap-2">
         <button
           type="button"
+          className="px-2.5 py-1.5 rounded-md border border-slate-300 bg-white text-xs text-slate-700 hover:bg-slate-50 disabled:opacity-60 disabled:cursor-not-allowed"
+          onClick={onExportPanorama}
+          disabled={!analysis || exportingPanorama}
+        >
+          {exportingPanorama ? '导出中...' : '导出 PNG'}
+        </button>
+        <button
+          type="button"
           className="px-2.5 py-1.5 rounded-md border border-slate-300 bg-white text-xs text-slate-700 hover:bg-slate-50"
           onClick={onExpandAll}
           disabled={!analysis}
@@ -457,24 +526,26 @@ function FunctionPanorama({
           全部收起
         </button>
       </div>
-      <ReactFlow
-        nodes={nodes}
-        edges={edges}
-        onNodesChange={onNodesChange}
-        onEdgesChange={onEdgesChange}
-        onNodeClick={(_, node) => {
-          const file = String(node.data?.file || '');
-          const name = String(node.data?.name || '');
-          if (!file || !name) return;
-          onNodeSelect({ file, name });
-        }}
-        nodeTypes={nodeTypes}
-        fitView
-        attributionPosition="bottom-right"
-      >
-        <Background color="#cbd5e1" gap={16} />
-        <Controls />
-      </ReactFlow>
+      <div ref={reactFlowWrapperRef} className="w-full h-full">
+        <ReactFlow
+          nodes={nodes}
+          edges={edges}
+          onNodesChange={onNodesChange}
+          onEdgesChange={onEdgesChange}
+          onNodeClick={(_, node) => {
+            const file = String(node.data?.file || '');
+            const name = String(node.data?.name || '');
+            if (!file || !name) return;
+            onNodeSelect({ file, name });
+          }}
+          nodeTypes={nodeTypes}
+          fitView
+          attributionPosition="bottom-right"
+        >
+          <Background color="#cbd5e1" gap={16} />
+          <Controls />
+        </ReactFlow>
+      </div>
     </div>
   );
 }
