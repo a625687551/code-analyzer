@@ -1,0 +1,5 @@
+{
+  "name": "GitHub Code Analyzer",
+  "description": "A visual tool to analyze and view GitHub project code.",
+  "requestFramePermissions": []
+}
